@@ -15,17 +15,45 @@ create table if not exists public.artworks (
   updated_at timestamptz not null default now()
 );
 
+create table if not exists public.media_assets (
+  id uuid primary key default gen_random_uuid(),
+  title text not null,
+  file_name text not null,
+  image_path text not null unique,
+  created_at timestamptz not null default now()
+);
+
+alter table public.artworks
+  add column if not exists media_asset_id uuid
+  references public.media_assets (id) on delete restrict;
+
+insert into public.media_assets (title, file_name, image_path)
+select a.title, regexp_replace(a.image_path, '^.*/', ''), a.image_path
+from public.artworks a
+where a.image_path is not null
+on conflict (image_path) do nothing;
+
+update public.artworks a
+set media_asset_id = m.id
+from public.media_assets m
+where a.image_path = m.image_path
+  and a.media_asset_id is null;
+
 create table if not exists public.app_admins (
   user_id uuid primary key references auth.users (id) on delete cascade,
   created_at timestamptz not null default now()
 );
 
 alter table public.artworks enable row level security;
+alter table public.media_assets enable row level security;
 alter table public.app_admins enable row level security;
 
 revoke all on public.artworks from anon, authenticated;
 grant select on public.artworks to anon, authenticated;
 grant insert, update, delete on public.artworks to authenticated;
+
+revoke all on public.media_assets from anon, authenticated;
+grant select, insert, update, delete on public.media_assets to authenticated;
 
 revoke all on public.app_admins from anon, authenticated;
 grant select on public.app_admins to authenticated;
@@ -69,6 +97,13 @@ create policy "Gallery admins can delete artworks"
   on public.artworks for delete
   to authenticated
   using ((select public.is_gallery_admin()));
+
+drop policy if exists "Gallery admins manage media assets" on public.media_assets;
+create policy "Gallery admins manage media assets"
+  on public.media_assets for all
+  to authenticated
+  using ((select public.is_gallery_admin()))
+  with check ((select public.is_gallery_admin()));
 
 drop policy if exists "Admins can read their admin row" on public.app_admins;
 create policy "Admins can read their admin row"

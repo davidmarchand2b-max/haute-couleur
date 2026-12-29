@@ -8,6 +8,7 @@ const supabase =
     : null;
 
 let artworks = [];
+let mediaAssets = [];
 let selectedCategory = "Toutes";
 let selectedStatus = "all";
 let currentDetailId = null;
@@ -248,6 +249,7 @@ function renderManageList() {
     $("#field-description").value = artwork.description || "";
     $("#field-symbolism").value = artwork.symbolism || "";
     $("#field-image-url").value = artwork.image_path ? "" : artwork.image_url || "";
+    $("#field-media-asset-id").value = artwork.media_asset_id || "";
     $("#form-heading").textContent = "Modifier l’aquarelle";
     $("#btn-cancel-edit").classList.remove("hidden");
     artworkForm.scrollIntoView({ behavior: "smooth" });
@@ -258,20 +260,125 @@ function renderManageList() {
     if (!artwork || !window.confirm(`Supprimer « ${artwork.title} » ?`)) return;
     const { error } = await supabase.from("artworks").delete().eq("id", artwork.id);
     if (error) return showToast(`Suppression impossible : ${error.message}`);
-    if (artwork.image_path) {
-      const { error: storageError } = await supabase.storage.from(STORAGE_BUCKET).remove([artwork.image_path]);
-      if (storageError) console.error("Image non supprimée :", storageError.message);
-    }
     if (currentDetailId === artwork.id) window.location.hash = "#/";
     await loadArtworks();
+    await loadMediaAssets();
     renderManageList();
     showToast("Œuvre supprimée.");
   }));
 }
 
+async function loadMediaAssets() {
+  const { data, error } = await supabase
+    .from("media_assets")
+    .select("*")
+    .order("created_at", { ascending: false });
+  if (error) {
+    $("#media-assets-grid").textContent = `Chargement de la médiathèque impossible : ${error.message}`;
+    return;
+  }
+  mediaAssets = data || [];
+  renderMediaAssets();
+}
+
+function renderMediaAssets() {
+  const search = $("#media-search").value.trim().toLocaleLowerCase();
+  const filteredAssets = mediaAssets.filter((asset) =>
+    asset.title.toLocaleLowerCase().includes(search) ||
+    asset.file_name.toLocaleLowerCase().includes(search)
+  );
+  $("#media-count").textContent = mediaAssets.length;
+  $("#media-assets-grid").innerHTML = filteredAssets.map((asset) => {
+    const inUse = artworks.some((artwork) =>
+      artwork.media_asset_id === asset.id || artwork.image_path === asset.image_path
+    );
+    return `
+      <article class="overflow-hidden rounded-lg border border-hairline bg-white">
+        <img src="${escapeHtml(imageUrl(asset))}" alt="${escapeHtml(asset.title)}" loading="lazy" class="h-28 w-full object-cover">
+        <div class="p-3">
+          <p class="truncate text-sm" title="${escapeHtml(asset.title)}">${escapeHtml(asset.title)}</p>
+          <p class="truncate text-[10px] text-muted" title="${escapeHtml(asset.file_name)}">${escapeHtml(asset.file_name)}</p>
+          <div class="mt-2 flex flex-wrap gap-2">
+            <button type="button" data-use-media="${escapeHtml(asset.id)}" class="rounded-full border border-hairline px-2.5 py-1 text-[10px]">Utiliser</button>
+            <button type="button" data-delete-media="${escapeHtml(asset.id)}" ${inUse ? "disabled title=\"Cette image est utilisée par une œuvre\"" : ""} class="rounded-full border border-hairline px-2.5 py-1 text-[10px] text-red-600 disabled:opacity-40">Supprimer</button>
+          </div>
+        </div>
+      </article>`;
+  }).join("");
+
+  $("#media-assets-grid").querySelectorAll("[data-use-media]").forEach((button) => {
+    button.addEventListener("click", () => {
+      const asset = mediaAssets.find((item) => item.id === button.dataset.useMedia);
+      if (!asset) return;
+      $("#field-media-asset-id").value = asset.id;
+      $("#field-image-url").value = "";
+      $("#field-image-file").value = "";
+      showToast(`Image « ${asset.title} » sélectionnée pour l’œuvre.`);
+      artworkForm.scrollIntoView({ behavior: "smooth" });
+    });
+  });
+
+  $("#media-assets-grid").querySelectorAll("[data-delete-media]").forEach((button) => {
+    button.addEventListener("click", async () => {
+      const asset = mediaAssets.find((item) => item.id === button.dataset.deleteMedia);
+      if (!asset || !window.confirm(`Supprimer « ${asset.title} » de la médiathèque ?`)) return;
+      const { error } = await supabase.from("media_assets").delete().eq("id", asset.id);
+      if (error) return showToast(`Suppression impossible : ${error.message}`);
+      const { error: storageError } = await supabase.storage.from(STORAGE_BUCKET).remove([asset.image_path]);
+      await loadMediaAssets();
+      if (storageError) return showToast(`Image retirée, mais le fichier n’a pas pu être supprimé : ${storageError.message}`);
+      showToast("Image supprimée de la médiathèque.");
+    });
+  });
+}
+
+async function uploadMediaFiles() {
+  const input = $("#media-file-input");
+  const files = [...input.files];
+  if (!files.length) return showToast("Choisissez au moins une image à importer.");
+  if (!isGalleryAdmin) return showToast("Connectez-vous avec un compte administrateur.");
+
+  const allowedTypes = ["image/jpeg", "image/png", "image/webp", "image/avif"];
+  if (files.some((file) => !allowedTypes.includes(file.type) || file.size > 10 * 1024 * 1024)) {
+    return showToast("Chaque image doit être en JPEG, PNG, WebP ou AVIF et faire 10 Mo maximum.");
+  }
+
+  let uploadedCount = 0;
+  for (const file of files) {
+    const safeName = file.name.replace(/[^a-zA-Z0-9._-]/g, "-");
+    const imagePath = `library/${crypto.randomUUID()}-${safeName}`;
+    const { error: uploadError } = await supabase.storage.from(STORAGE_BUCKET).upload(imagePath, file, {
+      contentType: file.type,
+      cacheControl: "3600",
+    });
+    if (uploadError) {
+      await loadMediaAssets();
+      return showToast(`Envoi de ${file.name} impossible : ${uploadError.message}`);
+    }
+
+    const { error: insertError } = await supabase.from("media_assets").insert({
+      title: file.name.replace(/\.[^.]+$/, ""),
+      file_name: file.name,
+      image_path: imagePath,
+    });
+    if (insertError) {
+      const { error: cleanupError } = await supabase.storage.from(STORAGE_BUCKET).remove([imagePath]);
+      if (cleanupError) console.error("Fichier temporaire non supprimé :", cleanupError.message);
+      await loadMediaAssets();
+      return showToast(`Ajout de ${file.name} à la médiathèque impossible : ${insertError.message}`);
+    }
+    uploadedCount += 1;
+  }
+
+  input.value = "";
+  await loadMediaAssets();
+  showToast(`${uploadedCount} image(s) ajoutée(s) à la médiathèque.`);
+}
+
 function resetForm() {
   artworkForm.reset();
   $("#field-id").value = "";
+  $("#field-media-asset-id").value = "";
   $("#form-heading").textContent = "Nouvelle aquarelle";
   $("#btn-cancel-edit").classList.add("hidden");
 }
@@ -285,9 +392,10 @@ async function saveArtwork(event) {
   const id = existingId || newArtworkId(title);
   const file = $("#field-image-file").files[0];
   const oldArtwork = artworks.find((artwork) => artwork.id === existingId);
-  let imagePath = oldArtwork?.image_path || null;
+  let mediaAssetId = $("#field-media-asset-id").value || oldArtwork?.media_asset_id || "";
+  const selectedAsset = mediaAssets.find((asset) => asset.id === mediaAssetId);
+  let imagePath = selectedAsset?.image_path || oldArtwork?.image_path || null;
   let imageURL = $("#field-image-url").value.trim() || (imagePath ? null : oldArtwork?.image_url || null);
-  let newlyUploadedImagePath = null;
 
   if (file) {
     const allowedTypes = ["image/jpeg", "image/png", "image/webp", "image/avif"];
@@ -300,10 +408,23 @@ async function saveArtwork(event) {
       cacheControl: "3600",
     });
     if (uploadError) return showToast(`Envoi de l’image impossible : ${uploadError.message}`);
-    newlyUploadedImagePath = imagePath;
+    const { data: asset, error: assetError } = await supabase
+      .from("media_assets")
+      .insert({ title: file.name.replace(/\.[^.]+$/, ""), file_name: file.name, image_path: imagePath })
+      .select("*")
+      .single();
+    if (assetError) {
+      const { error: cleanupError } = await supabase.storage.from(STORAGE_BUCKET).remove([imagePath]);
+      if (cleanupError) console.error("Image temporaire non supprimée :", cleanupError.message);
+      return showToast(`Ajout à la médiathèque impossible : ${assetError.message}`);
+    }
+    mediaAssetId = asset.id;
     imageURL = null;
   } else if ($("#field-image-url").value.trim()) {
+    mediaAssetId = "";
     imagePath = null;
+  } else if (mediaAssetId && !selectedAsset && oldArtwork?.media_asset_id !== mediaAssetId) {
+    return showToast("Cette image n’est plus disponible dans la médiathèque. Choisissez-en une autre.");
   }
 
   const record = {
@@ -316,6 +437,7 @@ async function saveArtwork(event) {
     status: $("#field-status").value,
     description: $("#field-description").value.trim(),
     symbolism: $("#field-symbolism").value.trim(),
+    media_asset_id: mediaAssetId || null,
     image_path: imagePath,
     image_url: imageURL,
   };
@@ -325,19 +447,13 @@ async function saveArtwork(event) {
     : supabase.from("artworks").insert(record);
   const { error } = await request;
   if (error) {
-    if (newlyUploadedImagePath) {
-      const { error: cleanupError } = await supabase.storage.from(STORAGE_BUCKET).remove([newlyUploadedImagePath]);
-      if (cleanupError) console.error("Image temporaire non supprimée :", cleanupError.message);
-    }
-    return showToast(`Enregistrement impossible : ${error.message}`);
-  }
-  if (oldArtwork?.image_path && oldArtwork.image_path !== imagePath) {
-    const { error: cleanupError } = await supabase.storage.from(STORAGE_BUCKET).remove([oldArtwork.image_path]);
-    if (cleanupError) console.error("Ancienne image non supprimée :", cleanupError.message);
+    if (file) await loadMediaAssets();
+    return showToast(`Enregistrement impossible : ${error.message}${file ? " L’image reste dans la médiathèque." : ""}`);
   }
 
   resetForm();
   await loadArtworks();
+  await loadMediaAssets();
   renderManageList();
   showToast(existingId ? "Œuvre mise à jour." : "Nouvelle œuvre ajoutée.");
 }
@@ -345,6 +461,9 @@ async function saveArtwork(event) {
 function addAdminControls() {
   const content = manageModal.querySelector(".p-6");
   manageModal.querySelector(".sticky p").textContent = "Espace administrateur sécurisé";
+  $("#field-image-url").parentElement.querySelector("label").textContent = "Image (URL, fichier ou médiathèque)";
+  artworkForm.insertAdjacentHTML("afterbegin", '<input type="hidden" id="field-media-asset-id">');
+  $("#field-image-file").accept = "image/jpeg,image/png,image/webp,image/avif";
   content.insertAdjacentHTML("afterbegin", `
     <div id="admin-auth-panel" class="mb-6 rounded-xl border border-hairline bg-paper p-5">
       <h4 class="font-serif text-xl mb-2">Connexion administrateur</h4>
@@ -359,6 +478,23 @@ function addAdminControls() {
       <span class="text-xs text-muted">Connecté à l’espace administrateur</span>
       <button id="btn-admin-logout" class="text-xs underline underline-offset-4">Déconnexion</button>
     </div>`);
+
+  const mediaLibrary = document.createElement("section");
+  mediaLibrary.id = "media-library";
+  mediaLibrary.className = "hidden rounded-xl border border-hairline bg-paper p-5";
+  mediaLibrary.innerHTML = `
+    <div class="flex items-center justify-between gap-3">
+      <div><h4 class="font-serif text-xl">Médiathèque</h4><p class="text-xs text-muted"><span id="media-count">0</span> image(s) · images réutilisables dans vos œuvres</p></div>
+      <button type="button" id="btn-upload-media" class="rounded-full bg-ink px-4 py-2 text-xs text-white">Importer</button>
+    </div>
+    <input id="media-file-input" type="file" accept="image/jpeg,image/png,image/webp,image/avif" multiple class="mt-4 block w-full text-xs text-muted">
+    <input id="media-search" type="search" placeholder="Rechercher une image…" class="mt-3 w-full rounded-lg border border-hairline bg-white px-3 py-2 text-sm">
+    <div id="media-assets-grid" class="mt-4 grid grid-cols-2 gap-3"></div>`;
+  $("#admin-toolbar").insertAdjacentElement("afterend", mediaLibrary);
+  $("#field-image-file").insertAdjacentHTML("afterend", '<button type="button" id="btn-scroll-media" class="text-xs underline underline-offset-4">Choisir dans la médiathèque</button>');
+  $("#btn-scroll-media").addEventListener("click", () => mediaLibrary.scrollIntoView({ behavior: "smooth" }));
+  $("#btn-upload-media").addEventListener("click", uploadMediaFiles);
+  $("#media-search").addEventListener("input", renderMediaAssets);
 
   $("#admin-login-form").addEventListener("submit", async (event) => {
     event.preventDefault();
@@ -400,12 +536,14 @@ function setAdminView(authorized, message = "") {
   isGalleryAdmin = authorized;
   $("#admin-auth-panel").classList.toggle("hidden", authorized);
   $("#admin-toolbar").classList.toggle("hidden", !authorized);
+  $("#media-library").classList.toggle("hidden", !authorized);
   artworkForm.classList.toggle("hidden", !authorized);
   manageModal.querySelector("#manage-list").parentElement.classList.toggle("hidden", !authorized);
   $("#admin-auth-message").textContent = message;
   if (authorized) {
     renderManageList();
     loadArtworks();
+    loadMediaAssets();
   }
 }
 
