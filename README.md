@@ -25,6 +25,7 @@ Galerie en ligne des aquarelles de David Marchand, publiée avec GitHub Pages. L
 5. Activez GitHub Pages pour le dépôt en choisissant **GitHub Actions** comme source dans **Settings → Pages**. Le workflow `.github/workflows/pages.yml` publie le site à chaque push sur `main`.
 6. Dans **Authentication → URL Configuration → Redirect URLs**, autorisez `https://davidmarchand2b-max.github.io/haute-couleur/` pour les liens de réinitialisation du mot de passe.
 7. Une fois le déploiement terminé, ouvrez le site et utilisez **Ajouter / Gérer** pour vous connecter, modifier les images et gérer les caractéristiques (format, support, prix, disponibilité, description et symbolique). En cas d’oubli, saisissez votre e-mail et choisissez **Mot de passe oublié ?** ; le lien reçu permet de définir un nouveau mot de passe.
+8. Pour activer le tableau des consultations, exécutez une fois [`supabase/analytics.sql`](supabase/analytics.sql) dans le SQL Editor. Il comptabilise les ouvertures des fiches d’œuvres et le tableau (visible dans l’espace administrateur) est classé par nombre de consultations. Seuls des totaux sont conservés, sans identifiant visiteur.
 
 Les images importées sont limitées à 10 Mo et aux formats JPEG, PNG, WebP et AVIF. Le dépôt ne contient volontairement aucune clé de service ni mot de passe Supabase.
 
@@ -35,3 +36,5 @@ Sans configuration Supabase, le site continue d’afficher le catalogue statique
 Les visiteurs peuvent lire les œuvres et images publiques. Seuls les comptes inscrits dans `public.app_admins` peuvent modifier le catalogue ou envoyer des images ; ces règles sont appliquées par Row Level Security et les politiques Supabase Storage. Le site ne propose pas de création de compte administrateur. Les clés **anon/publishable** sont destinées au navigateur ; **ne publiez jamais une clé `service_role`**.
 
 Le script `supabase/seed.sql` peut être relancé sans écraser les modifications existantes : les lignes déjà présentes sont ignorées.
+
+Dans la galerie, le bouton **Découvrir le prix** sous chaque aquarelle affiche son prix ou son statut sans quitter la page. Ces valeurs restent aussi présentes sur les fiches détaillées et les cartels QR.

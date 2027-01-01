@@ -164,6 +164,7 @@ function renderGallery() {
   const list = getFilteredArtworks();
   galleryGrid.innerHTML = list.map((artwork) => {
     const sold = artwork.status === "sold";
+    const priceId = `price-${artwork.id}`;
     return `
       <article class="artwork-card group">
         <a href="#oeuvre-${encodeURIComponent(artwork.id)}" class="block">
@@ -172,12 +173,25 @@ function renderGallery() {
           </div>
           <div class="flex items-baseline justify-between gap-3">
             <h2 class="font-serif text-xl sm:text-[22px] text-ink leading-snug">${escapeHtml(artwork.title)}</h2>
-            <span class="text-xs whitespace-nowrap ${sold ? "px-2.5 py-0.5 rounded-full bg-hairline text-muted uppercase tracking-[0.1em]" : "text-ink font-medium"}">${escapeHtml(formatPrice(artwork))}</span>
           </div>
           <p class="text-xs text-muted mt-1 tracking-wide">${escapeHtml(artwork.format)} · ${escapeHtml(artwork.category)}</p>
         </a>
+        <div class="mt-3 flex items-center gap-3">
+          <button type="button" data-price-toggle="${escapeHtml(artwork.id)}" aria-controls="${escapeHtml(priceId)}" aria-expanded="false" class="px-4 py-2 rounded-full border border-hairline text-xs uppercase tracking-[0.12em] hover:border-ink transition-colors">Découvrir le prix</button>
+          <span id="${escapeHtml(priceId)}" data-price-value="${escapeHtml(artwork.id)}" class="hidden text-sm font-medium ${sold ? "text-muted" : "text-ink"}">${escapeHtml(formatPrice(artwork))}</span>
+        </div>
       </article>`;
   }).join("");
+  galleryGrid.querySelectorAll("[data-price-toggle]").forEach((button) => {
+    button.addEventListener("click", () => {
+      const price = galleryGrid.querySelector(`[data-price-value="${CSS.escape(button.dataset.priceToggle)}"]`);
+      if (!price) return;
+      const isExpanded = button.getAttribute("aria-expanded") === "true";
+      button.setAttribute("aria-expanded", String(!isExpanded));
+      button.textContent = isExpanded ? "Découvrir le prix" : "Masquer le prix";
+      price.classList.toggle("hidden", isExpanded);
+    });
+  });
   galleryEmpty.classList.toggle("hidden", list.length !== 0);
 }
 
@@ -240,7 +254,14 @@ function renderDetail(id) {
 function handleRoute() {
   const hash = window.location.hash || "#/";
   if (hash.startsWith("#oeuvre-")) {
-    renderDetail(decodeURIComponent(hash.slice("#oeuvre-".length)));
+    const id = decodeURIComponent(hash.slice("#oeuvre-".length));
+    const isNewVisit = id !== currentDetailId;
+    renderDetail(id);
+    if (isNewVisit && currentDetailId && supabase) {
+      supabase.rpc("record_artwork_view", { p_artwork_id: id }).then(({ error }) => {
+        if (error) console.error(`Impossible de comptabiliser la consultation de l’œuvre ${id} :`, error.message);
+      });
+    }
   } else {
     currentDetailId = null;
     viewDetail.classList.add("hidden");
@@ -289,8 +310,28 @@ function renderManageList() {
     if (currentDetailId === artwork.id) window.location.hash = "#/";
     await loadArtworks();
     renderManageList();
+    await loadArtworkAnalytics();
     showToast("Œuvre supprimée.");
   }));
+}
+
+async function loadArtworkAnalytics() {
+  const message = $("#analytics-message");
+  const list = $("#analytics-list");
+  message.textContent = "Chargement des consultations…";
+  list.innerHTML = "";
+  const { data, error } = await supabase.rpc("get_artwork_view_counts");
+  if (error) {
+    message.textContent = `Impossible de charger les statistiques : ${error.message}`;
+    return;
+  }
+  const rows = data || [];
+  message.textContent = rows.length ? `${rows.length} œuvres · classement par consultations` : "Aucune œuvre à afficher.";
+  list.innerHTML = rows.map((row) => `
+    <tr class="border-t border-hairline">
+      <td class="py-2 pr-4">${escapeHtml(row.artwork_title)}</td>
+      <td class="py-2 text-right tabular-nums">${Number(row.view_count).toLocaleString("fr-FR")}</td>
+    </tr>`).join("");
 }
 
 function resetForm() {
@@ -363,12 +404,29 @@ async function saveArtwork(event) {
   resetForm();
   await loadArtworks();
   renderManageList();
+  await loadArtworkAnalytics();
   showToast(existingId ? "Œuvre mise à jour." : "Nouvelle œuvre ajoutée.");
 }
 
 function addAdminControls() {
   const content = manageModal.querySelector(".p-6");
   manageModal.querySelector(".sticky p").textContent = "Espace administrateur sécurisé";
+  artworkForm.insertAdjacentHTML("beforebegin", `
+    <section id="artwork-analytics" class="hidden rounded-xl border border-hairline p-5">
+      <div class="flex items-center justify-between gap-3">
+        <div>
+          <h4 class="font-serif text-xl">Consultations des œuvres</h4>
+          <p id="analytics-message" class="text-xs text-muted mt-1"></p>
+        </div>
+        <button id="btn-refresh-analytics" type="button" class="text-xs underline underline-offset-4">Actualiser</button>
+      </div>
+      <div class="mt-3 max-h-64 overflow-auto">
+        <table class="w-full text-sm">
+          <thead><tr><th class="pb-2 text-left text-[11px] uppercase tracking-[0.12em] text-muted">Œuvre</th><th class="pb-2 text-right text-[11px] uppercase tracking-[0.12em] text-muted">Consultations</th></tr></thead>
+          <tbody id="analytics-list"></tbody>
+        </table>
+      </div>
+    </section>`);
   content.insertAdjacentHTML("afterbegin", `
     <div id="admin-auth-panel" class="mb-6 rounded-xl border border-hairline bg-paper p-5">
       <h4 class="font-serif text-xl mb-2">Connexion administrateur</h4>
@@ -447,6 +505,7 @@ function addAdminControls() {
     if (error) return showToast(`Déconnexion impossible : ${error.message}`);
     setAdminView(false);
   });
+  $("#btn-refresh-analytics").addEventListener("click", loadArtworkAnalytics);
 }
 
 async function verifyAdmin() {
@@ -471,10 +530,12 @@ function setAdminView(authorized, message = "") {
   $("#admin-auth-panel").classList.toggle("hidden", authorized);
   $("#admin-toolbar").classList.toggle("hidden", !authorized);
   artworkForm.classList.toggle("hidden", !authorized);
+  $("#artwork-analytics").classList.toggle("hidden", !authorized);
   manageModal.querySelector("#manage-list").parentElement.classList.toggle("hidden", !authorized);
   $("#admin-auth-message").textContent = message;
   if (authorized) {
     renderManageList();
+    loadArtworkAnalytics();
     loadArtworks();
   }
 }
