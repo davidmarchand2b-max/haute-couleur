@@ -377,6 +377,11 @@ function addAdminControls() {
         <label class="block text-xs text-muted">Adresse e-mail<input id="admin-email" type="email" autocomplete="username" required class="mt-1 w-full rounded-lg border border-hairline bg-white px-3 py-2 text-sm"></label>
         <label class="block text-xs text-muted">Mot de passe<input id="admin-password" type="password" autocomplete="current-password" required class="mt-1 w-full rounded-lg border border-hairline bg-white px-3 py-2 text-sm"></label>
         <button type="submit" class="px-5 py-2.5 rounded-full bg-ink text-white text-xs uppercase tracking-[0.14em]">Se connecter</button>
+        <button id="btn-forgot-password" type="button" class="block text-xs underline underline-offset-4">Mot de passe oublié ?</button>
+      </form>
+      <form id="admin-recovery-form" class="hidden space-y-3">
+        <label class="block text-xs text-muted">Nouveau mot de passe<input id="admin-new-password" type="password" autocomplete="new-password" minlength="8" required class="mt-1 w-full rounded-lg border border-hairline bg-white px-3 py-2 text-sm"></label>
+        <button type="submit" class="px-5 py-2.5 rounded-full bg-ink text-white text-xs uppercase tracking-[0.14em]">Enregistrer le nouveau mot de passe</button>
       </form>
     </div>
     <div id="admin-toolbar" class="hidden mb-4 flex items-center justify-between">
@@ -395,6 +400,47 @@ function addAdminControls() {
       return;
     }
     await verifyAdmin();
+  });
+  $("#btn-forgot-password").addEventListener("click", async () => {
+    const email = $("#admin-email").value.trim();
+    if (!email) {
+      $("#admin-auth-message").textContent = "Saisissez votre adresse e-mail pour recevoir un lien de réinitialisation.";
+      $("#admin-email").focus();
+      return;
+    }
+    const { error } = await supabase.auth.resetPasswordForEmail(email, {
+      redirectTo: window.location.href.split("#")[0],
+    });
+    $("#admin-auth-message").textContent = error
+      ? `Envoi du lien impossible : ${error.message}`
+      : "Si un compte correspond à cette adresse, un lien de réinitialisation vient d’être envoyé. Vérifiez aussi vos courriers indésirables.";
+  });
+  $("#admin-recovery-form").addEventListener("submit", async (event) => {
+    event.preventDefault();
+    const password = $("#admin-new-password").value;
+    if (password.length < 8) {
+      $("#admin-auth-message").textContent = "Choisissez un mot de passe d’au moins 8 caractères.";
+      return;
+    }
+    const { error } = await supabase.auth.updateUser({ password });
+    if (error) {
+      $("#admin-auth-message").textContent = `Modification du mot de passe impossible : ${error.message}`;
+      return;
+    }
+    const { error: signOutError } = await supabase.auth.signOut();
+    $("#admin-recovery-form").classList.add("hidden");
+    $("#admin-login-form").classList.remove("hidden");
+    $("#admin-new-password").value = "";
+    $("#admin-auth-message").textContent = signOutError
+      ? `Mot de passe modifié. Déconnectez-vous puis reconnectez-vous : ${signOutError.message}`
+      : "Mot de passe modifié. Vous pouvez maintenant vous connecter.";
+  });
+  supabase?.auth.onAuthStateChange((event) => {
+    if (event !== "PASSWORD_RECOVERY") return;
+    manageModal.classList.remove("hidden");
+    $("#admin-login-form").classList.add("hidden");
+    $("#admin-recovery-form").classList.remove("hidden");
+    $("#admin-auth-message").textContent = "Choisissez un nouveau mot de passe pour votre compte administrateur.";
   });
   $("#btn-admin-logout").addEventListener("click", async () => {
     const { error } = await supabase.auth.signOut();

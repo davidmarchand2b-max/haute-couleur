@@ -23,7 +23,8 @@ Galerie en ligne des aquarelles de David Marchand, publiée avec GitHub Pages. L
    Ces deux valeurs sont destinées au navigateur. **N’ajoutez jamais une clé `service_role`** au site ou au dépôt.
 
 5. Activez GitHub Pages pour le dépôt en choisissant **GitHub Actions** comme source dans **Settings → Pages**. Le workflow `.github/workflows/pages.yml` publie le site à chaque push sur `main`.
-6. Une fois le déploiement terminé, ouvrez le site et utilisez **Ajouter / Gérer** pour vous connecter, modifier les images et gérer les caractéristiques (format, support, prix, disponibilité, description et symbolique).
+6. Dans **Authentication → URL Configuration → Redirect URLs**, autorisez `https://davidmarchand2b-max.github.io/haute-couleur/` pour les liens de réinitialisation du mot de passe.
+7. Une fois le déploiement terminé, ouvrez le site et utilisez **Ajouter / Gérer** pour vous connecter, modifier les images et gérer les caractéristiques (format, support, prix, disponibilité, description et symbolique). En cas d’oubli, saisissez votre e-mail et choisissez **Mot de passe oublié ?** ; le lien reçu permet de définir un nouveau mot de passe.
 
 Les images importées sont limitées à 10 Mo et aux formats JPEG, PNG, WebP et AVIF. Le dépôt ne contient volontairement aucune clé de service ni mot de passe Supabase.
 
